@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Book a doctor token</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1 id="clinic"></h1><p id="doctor"></p></header>
+<main>
+<section id="patient" class="card">
+  <form id="book">
+    <h2>Book your token</h2>
+    <p class="hint">Your time slot will arrive on WhatsApp.</p>
+    <label for="name">Your name</label>
+    <input id="name" required maxlength="50" autocomplete="name">
+    <label for="phone">WhatsApp number</label>
+    <input id="phone" type="tel" required inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" placeholder="10 digit number">
+    <label for="reason">Reason for visit</label>
+    <textarea id="reason" required maxlength="200" rows="3"></textarea>
+    <button class="green">Send request on WhatsApp</button>
+    <p class="hint" id="sent" role="status"></p>
+  </form>
+</section>
+
+</main>
+
+<script src="config.js"></script>
+<script>
+const encode = o => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2,"0");
+const toMin = t => { const [h,m] = t.split(":"); return h*60 + +m; };
+const time = m => `${Math.floor(m/60)%12||12}:${pad(m%60)} ${m<720?"AM":"PM"}`;
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const nice = s => s.split("-").reverse().join("-");
+const home = () => location.href.split("#")[0];
+const waUrl = (num, text) => `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
+const send = (phone, text) => window.open(waUrl("91"+phone, text), "_blank");
+
+$("book").onsubmit = e => {
+  e.preventDefault();
+  const p = { n: $("name").value.trim(), p: $("phone").value, r: $("reason").value.trim().replace(/\s+/g," ") };
+  if (!p.n || !p.r) { $("sent").textContent = "Please fill your name and reason."; return; }
+  $("sent").textContent = "Now press Send in WhatsApp. The clinic will reply with your token.";
+  location.href = waUrl(CONFIG.whatsapp, `New token request\nName: ${p.n}\nWhatsApp: ${p.p}\nReason: ${p.r}\n\nGenerate token:\n${new URL("reception.html", location.href).href}#r=${encode(p)}`);
+};
+
+$("clinic").textContent = CONFIG.clinic;
+$("doctor").textContent = CONFIG.doctor;
+</script>
+</body>
+</html>

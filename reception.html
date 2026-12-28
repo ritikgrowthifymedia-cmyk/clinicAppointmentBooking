@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reception board</title>
+<meta name="robots" content="noindex">
+<link rel="manifest" href="reception.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#102a43">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1 id="clinic"></h1><p id="doctor"></p></header>
+<main>
+<section id="lock" class="card">
+  <label for="pin">Enter reception PIN</label>
+  <input id="pin" type="password" inputmode="numeric">
+  <button id="unlock">Open board</button>
+</section>
+<div id="desk" hidden>
+  <button id="leave" class="red" style="margin:0 0 14px"></button>
+  <div class="now">
+    <div>Now serving<span class="big" id="serving">-</span></div>
+    <div>Next token<span class="big" id="next">#1</span></div>
+  </div>
+  <section id="request" class="card" hidden>
+    <h2>New request</h2>
+    <p><b id="dName"></b>, <span id="dPhone"></span></p><p class="hint" id="dReason"></p>
+    <div id="book">
+    <label for="date">Visit date</label>
+    <input id="date" type="date">
+    <label>Pick a 15 minute slot</label>
+    <div class="slots" id="slots"></div>
+    <button id="notify">Create token and notify</button>
+    </div>
+    <div id="away" hidden>
+      <p class="hint">Doctor is on leave today. No token will be given.</p>
+      <button id="off">Send leave message</button>
+    </div>
+  </section>
+  <section class="card">
+    <label for="day">Showing date</label>
+    <input id="day" type="date">
+    <p class="hint" id="count"></p>
+    <p class="hint" id="status" role="status"></p>
+  </section>
+  <details class="card">
+    <summary>Doctor timing for this date</summary>
+    <div id="times"></div>
+    <button id="addTime" class="ghost">Add another session</button>
+    <button id="saveTime" class="green">Save timing</button>
+  </details>
+  <div id="list"></div>
+</div>
+</main>
+
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2,"0");
+const toMin = t => { const [h,m] = t.split(":"); return h*60 + +m; };
+const time = m => `${Math.floor(m/60)%12||12}:${pad(m%60)} ${m<720?"AM":"PM"}`;
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const nice = s => s.split("-").reverse().join("-");
+const home = () => location.href.split("#")[0];
+const waUrl = (num, text) => `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
+const send = (phone, text) => window.open(waUrl("91"+phone, text), "_blank");
+
+const decode = s => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0))));
+const readTimes = () => { try { return JSON.parse(localStorage.getItem("timings")) || {}; } catch { return {}; } };
+const sessions = d => { const t = readTimes(); return t[d] || t.last || CONFIG.sessions; };
+const load = () => { try { return JSON.parse(localStorage.getItem("tokens")) || []; } catch { return []; } };
+const save = l => { try { localStorage.setItem("tokens", JSON.stringify(l)); return true; } catch { $("status").textContent = "Could not save on this device. Note the token down."; return false; } };
+const nextNo = l => Math.max(0, ...l.map(t => t.no)) + 1;
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+const btn = (text, cls, fn) => { const b = el("button", cls, text); b.onclick = fn; return b; };
+
+const confirmText = t => `Hello ${t.n},\nYour appointment at ${CONFIG.clinic} with ${CONFIG.doctor} is confirmed.\n\nToken no: ${t.no}\nDate: ${nice(t.date)}\nTime: ${time(t.slot)}\n\nPlease come 10-15 minutes before your time.`;
+const thanksText = t => `Hello ${t.n},\nThank you for visiting ${CONFIG.clinic}. We wish you good health.\n\nBook your next token here:\n${patientLink()}`;
+
+function update(t, status) {
+  const all = load();
+  const x = all.find(a => a.id === t.id && a.date === t.date);
+  if (x) x.status = status;
+  if (status === "arrived") x.at = Date.now();
+  save(all);
+  board();
+}
+
+function board() {
+  const list = load().filter(t => t.date === $("day").value && t.n).sort((a,b) => a.slot - b.slot);
+  const came = list.filter(t => t.status && t.status !== "booked");
+  const latest = came.sort((x,y) => (x.at || 0) - (y.at || 0)).at(-1);
+  $("serving").textContent = latest ? "#" + latest.no : "-";
+  $("next").textContent = "#" + nextNo(load().filter(t => t.date === $("day").value));
+  $("count").textContent = `${list.length} tokens, ${came.length} arrived, ${list.length - came.length} waiting`;
+  $("list").replaceChildren(...list.map(t => {
+    const card = el("article","card"), top = el("div","ticket"), who = el("div","who"), steps = el("ol","steps");
+    who.append(el("h3","",t.n), el("p","",`${time(t.slot)}, ${t.p}`), el("p","hint",t.r));
+    top.append(el("div","no","#"+t.no), who);
+    const level = t.status === "thanked" ? 4 : t.status === "arrived" ? 3 : 2;
+    ["Request","Token sent","Arrived","Thanked"].forEach((s,i) => steps.append(el("li", i < level ? "done" : "", s)));
+    card.append(top, steps);
+    if (level === 2 && onLeave() && t.date === today()) {
+      card.append(btn("Send leave message","",() => send(t.p, leaveText(t))));
+    } else if (level === 2) {
+      card.append(btn("Mark arrived","green",() => update(t,"arrived")),
+        btn("Send token message again","",() => send(t.p, confirmText(t))));
+    } else {
+      card.append(btn(level === 4 ? "Send thank you again" : "Send thank you and booking link", "", () => { send(t.p, thanksText(t)); update(t,"thanked"); }));
+      if (level === 3) card.append(btn("Undo arrival","ghost",() => update(t,"booked")));
+    }
+    return card;
+  }));
+  if (!list.length) $("list").append(el("p","card","No tokens for this date yet. Open a patient's link to give one."));
+}
+
+let req = null, chosen = null;
+function slots() {
+  if (!req) return;
+  const date = $("date").value;
+  const list = load().filter(t => t.date === date);
+  const mine = list.find(t => t.id === req.id);
+  const now = new Date();
+  const earliest = date === today() ? now.getHours()*60 + now.getMinutes() + 15 : 0;
+  if (chosen === null && mine) chosen = mine.slot;
+  const free = [];
+  $("slots").replaceChildren();
+  for (const [a,b] of sessions(date))
+    for (let m = toMin(a); m + 15 <= toMin(b); m += 15) {
+      const own = mine?.slot === m;
+      const busy = !own && (date < today() || m < earliest || list.some(t => t.id !== req.id && Math.abs(t.slot - m) < 15));
+      const x = btn(time(m), chosen === m ? "on" : "", () => { chosen = m; slots(); });
+      x.disabled = busy;
+      if (!busy) free.push(m);
+      $("slots").append(x);
+    }
+  if (!free.includes(chosen)) chosen = null;
+  $("notify").disabled = chosen === null;
+}
+function timeRow([a,b] = ["",""]) {
+  const row = el("div","row"), from = el("input"), to = el("input");
+  from.type = to.type = "time"; from.value = a; to.value = b;
+  from.ariaLabel = "Start time"; to.ariaLabel = "End time";
+  row.append(from, to, btn("\u00d7","red",() => row.remove()));
+  $("times").append(row);
+}
+function showTimes() { $("times").replaceChildren(); sessions($("day").value).forEach(timeRow); }
+$("addTime").onclick = () => timeRow();
+$("saveTime").onclick = () => {
+  const s = [...$("times").children].map(r => [...r.querySelectorAll("input")].map(i => i.value)).sort();
+  if (s.some(([a,b],i) => !a || !b || toMin(b) - toMin(a) < 15 || (i && toMin(a) < toMin(s[i-1][1])))) { $("status").textContent = "Check timing: each session needs 15 minutes or more, without overlap."; return; }
+  const all = readTimes(); all[$("day").value] = s; all.last = s;
+  try { localStorage.setItem("timings", JSON.stringify(all)); $("status").textContent = "Timing saved."; }
+  catch { $("status").textContent = "Timing could not be saved on this device."; }
+  slots();
+};
+$("date").onchange = () => { chosen = null; $("day").value = $("date").value; showTimes(); board(); slots(); };
+$("day").onchange = () => { showTimes(); board(); };
+
+$("notify").onclick = () => {
+  const date = $("date").value, slot = chosen;
+  if (!date || slot === null) return;
+  const all = load();
+  if (all.some(t => t.date === date && t.id !== req.id && Math.abs(t.slot - slot) < 15)) { slots(); $("status").textContent = "That slot was just taken. Choose another."; return; }
+  const i = all.findIndex(t => t.id === req.id && t.date === date);
+  const t = { ...req, date, slot, no: i >= 0 ? all[i].no : nextNo(all.filter(x => x.date === date)), status: all[i]?.status || "booked", at: all[i]?.at };
+  i >= 0 ? all[i] = t : all.push(t);
+  send(t.p, confirmText(t));
+  if (save(all)) $("status").textContent = `Token #${t.no} created. Press Send in WhatsApp.`;
+  $("request").hidden = true;
+  $("day").value = date;
+  board();
+};
+
+const onLeave = () => { try { return localStorage.getItem("leave") === today(); } catch { return false; } };
+const leaveText = t => `Hello ${t.n},\nThank you for booking. ${CONFIG.doctor} is on leave today (${nice(today())}).\nPlease book your slot again tomorrow:\n${patientLink()}`;
+function showLeave() {
+  const on = onLeave();
+  $("leave").textContent = on ? "Doctor is back, resume tokens" : "Mark doctor on leave today";
+  $("book").hidden = on;
+  $("away").hidden = !on;
+}
+$("leave").onclick = () => {
+  try { onLeave() ? localStorage.removeItem("leave") : localStorage.setItem("leave", today()); }
+  catch { $("status").textContent = "Could not save on this device."; return; }
+  showLeave(); board(); slots();
+};
+$("off").onclick = () => {
+  send(req.p, leaveText(req));
+  $("status").textContent = "Press Send in WhatsApp.";
+};
+
+function open_(d) {
+  req = { id: d.p + "|" + d.n.toLowerCase(), n: d.n, p: d.p, r: d.r || "" };
+  chosen = null;
+  $("request").hidden = false;
+  $("dName").textContent = req.n; $("dPhone").textContent = req.p; $("dReason").textContent = req.r;
+  $("date").min = $("date").value = $("day").value = today();
+  $("status").textContent = "";
+  showTimes(); showLeave(); board(); slots();
+}
+function fromLink() {
+  if (!location.hash.startsWith("#r=")) return;
+  try { const d = decode(location.hash.slice(3)); if (d.n && /^[6-9]\d{9}$/.test(d.p)) return open_(d); } catch {}
+  $("status").textContent = "This link is broken. Ask the patient to send the request again.";
+}
+function start() {
+  $("lock").hidden = true; $("desk").hidden = false;
+  $("day").value = today(); showTimes(); showLeave(); board(); fromLink();
+}
+$("unlock").onclick = () => {
+  if ($("pin").value !== CONFIG.pin) { $("pin").value = ""; $("pin").placeholder = "Wrong PIN, try again"; return; }
+  try { localStorage.setItem("open", today()); } catch {}
+  start();
+};
+addEventListener("hashchange", () => { if (!$("desk").hidden) fromLink(); });
+try { if (localStorage.getItem("open") === today()) start(); } catch {}
+addEventListener("storage", () => { showLeave(); slots(); board(); });
+$("clinic").textContent = CONFIG.clinic;
+$("doctor").textContent = "Reception board";
+</script>
+</body>
+</html>
