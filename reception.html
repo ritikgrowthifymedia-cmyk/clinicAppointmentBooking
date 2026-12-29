@@ -121,21 +121,20 @@ function board() {
 }
 
 let req = null, chosen = null;
+const isPast = (date, m) => { const now = new Date(); return date < today() || (date === today() && m <= now.getHours()*60 + now.getMinutes()); };
 function slots() {
   if (!req) return;
   const date = $("date").value;
   const list = load().filter(t => t.date === date && t.status !== "cancelled");
   const mine = list.find(t => t.id === req.id);
-  const now = new Date();
-  const earliest = date === today() ? now.getHours()*60 + now.getMinutes() + 15 : 0;
   if (chosen === null && mine) chosen = mine.slot;
   const free = [];
   $("slots").replaceChildren();
   for (const [a,b] of sessions(date))
     for (let m = toMin(a); m + 15 <= toMin(b); m += 15) {
       const own = mine?.slot === m;
-      const busy = !own && (date < today() || m < earliest || list.some(t => t.id !== req.id && Math.abs(t.slot - m) < 15));
       const taken = list.find(t => t.id !== req.id && Math.abs(t.slot - m) < 15);
+      const busy = isPast(date, m) || (!own && !!taken);
       const x = btn(taken ? `${time(m)} #${taken.no}` : time(m), chosen === m ? "on" : "", () => { chosen = m; slots(); });
       x.disabled = busy;
       if (!busy) free.push(m);
@@ -169,6 +168,7 @@ $("day").onchange = () => { showTimes(); board(); };
 $("notify").onclick = () => {
   const date = $("date").value, slot = chosen;
   if (!date || slot === null) return;
+  if (isPast(date, slot)) { slots(); $("status").textContent = "That time has passed. Choose another."; return; }
   const all = load();
   if (all.some(t => t.date === date && t.status !== "cancelled" && t.id !== req.id && Math.abs(t.slot - slot) < 15)) { slots(); $("status").textContent = "That slot was just taken. Choose another."; return; }
   const i = all.findIndex(t => t.id === req.id && t.date === date);
@@ -211,6 +211,7 @@ $("unlock").onclick = () => {
   start();
 };
 try { if (localStorage.getItem("open") === today()) start(); } catch {}
+setInterval(() => { if (!$("desk").hidden) slots(); }, 15000);
 addEventListener("storage", () => { slots(); board(); });
 $("clinic").textContent = CONFIG.clinic;
 $("doctor").textContent = "Reception board";
