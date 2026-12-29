@@ -20,7 +20,6 @@
   <button id="unlock">Open board</button>
 </section>
 <div id="desk" hidden>
-  <button id="leave" class="red" style="margin:0 0 14px"></button>
   <div class="now">
     <div>Now serving<span class="big" id="serving">-</span></div>
     <div>Next token<span class="big" id="next">#1</span></div>
@@ -28,18 +27,12 @@
   <section id="request" class="card" hidden>
     <h2>New request</h2>
     <p><b id="dName"></b>, <span id="dPhone"></span></p><p class="hint" id="dReason"></p>
-    <div id="book">
     <label for="date">Visit date</label>
     <input id="date" type="date">
     <label>Pick a 15 minute slot</label>
     <div class="slots" id="slots"></div>
     <button id="notify">Create token and notify</button>
-    </div>
-    <div id="away" hidden>
-      <p class="hint">Doctor is on leave today. No token will be given.</p>
-      <button id="off">Send leave message</button>
-    </div>
-  </section>
+    </section>
   <section class="card">
     <label for="day">Showing date</label>
     <input id="day" type="date">
@@ -47,7 +40,7 @@
     <p class="hint" id="status" role="status"></p>
   </section>
   <details class="card">
-    <summary>Doctor timing for this date</summary>
+    <summary id="timing">Doctor timing</summary>
     <div id="times"></div>
     <button id="addTime" class="ghost">Add another session</button>
     <button id="saveTime" class="green">Save timing</button>
@@ -68,7 +61,6 @@ const home = () => location.href.split("#")[0];
 const waUrl = (num, text) => `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
 const send = (phone, text) => window.open(waUrl("91"+phone, text), "_blank");
 
-const decode = s => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0))));
 const readTimes = () => { try { return JSON.parse(localStorage.getItem("timings")) || {}; } catch { return {}; } };
 const sessions = d => { const t = readTimes(); return t[d] || t.last || CONFIG.sessions; };
 const load = () => { try { return JSON.parse(localStorage.getItem("tokens")) || []; } catch { return []; } };
@@ -104,9 +96,7 @@ function board() {
     const level = t.status === "thanked" ? 4 : t.status === "arrived" ? 3 : 2;
     ["Request","Token sent","Arrived","Thanked"].forEach((s,i) => steps.append(el("li", i < level ? "done" : "", s)));
     card.append(top, steps);
-    if (level === 2 && onLeave() && t.date === today()) {
-      card.append(btn("Send leave message","",() => send(t.p, leaveText(t))));
-    } else if (level === 2) {
+    if (level === 2) {
       card.append(btn("Mark arrived","green",() => update(t,"arrived")),
         btn("Send token message again","",() => send(t.p, confirmText(t))));
     } else {
@@ -148,13 +138,13 @@ function timeRow([a,b] = ["",""]) {
   row.append(from, to, btn("\u00d7","red",() => row.remove()));
   $("times").append(row);
 }
-function showTimes() { $("times").replaceChildren(); sessions($("day").value).forEach(timeRow); }
+function showTimes() { $("timing").textContent = "Timing: " + sessions($("day").value).map(([a,b]) => `${time(toMin(a))} to ${time(toMin(b))}`).join(", ") + " (change)"; $("times").replaceChildren(); sessions($("day").value).forEach(timeRow); }
 $("addTime").onclick = () => timeRow();
 $("saveTime").onclick = () => {
   const s = [...$("times").children].map(r => [...r.querySelectorAll("input")].map(i => i.value)).sort();
   if (s.some(([a,b],i) => !a || !b || toMin(b) - toMin(a) < 15 || (i && toMin(a) < toMin(s[i-1][1])))) { $("status").textContent = "Check timing: each session needs 15 minutes or more, without overlap."; return; }
   const all = readTimes(); all[$("day").value] = s; all.last = s;
-  try { localStorage.setItem("timings", JSON.stringify(all)); $("status").textContent = "Timing saved."; }
+  try { localStorage.setItem("timings", JSON.stringify(all)); showTimes(); $("timing").parentElement.open = false; $("status").textContent = "Timing saved. It stays until you change it."; }
   catch { $("status").textContent = "Timing could not be saved on this device."; }
   slots();
 };
@@ -176,23 +166,7 @@ $("notify").onclick = () => {
   board();
 };
 
-const onLeave = () => { try { return localStorage.getItem("leave") === today(); } catch { return false; } };
-const leaveText = t => `Hello ${t.n},\nThank you for booking. ${CONFIG.doctor} is on leave today (${nice(today())}).\nPlease book your slot again tomorrow:\n${patientLink()}`;
-function showLeave() {
-  const on = onLeave();
-  $("leave").textContent = on ? "Doctor is back, resume tokens" : "Mark doctor on leave today";
-  $("book").hidden = on;
-  $("away").hidden = !on;
-}
-$("leave").onclick = () => {
-  try { onLeave() ? localStorage.removeItem("leave") : localStorage.setItem("leave", today()); }
-  catch { $("status").textContent = "Could not save on this device."; return; }
-  showLeave(); board(); slots();
-};
-$("off").onclick = () => {
-  send(req.p, leaveText(req));
-  $("status").textContent = "Press Send in WhatsApp.";
-};
+const patientLink = () => new URL("./", location.href).href;
 
 function open_(d) {
   req = { id: d.p + "|" + d.n.toLowerCase(), n: d.n, p: d.p, r: d.r || "" };
@@ -201,25 +175,26 @@ function open_(d) {
   $("dName").textContent = req.n; $("dPhone").textContent = req.p; $("dReason").textContent = req.r;
   $("date").min = $("date").value = $("day").value = today();
   $("status").textContent = "";
-  showTimes(); showLeave(); board(); slots();
+  showTimes(); board(); slots();
 }
+const decode = s => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0))));
 function fromLink() {
   if (!location.hash.startsWith("#r=")) return;
   try { const d = decode(location.hash.slice(3)); if (d.n && /^[6-9]\d{9}$/.test(d.p)) return open_(d); } catch {}
   $("status").textContent = "This link is broken. Ask the patient to send the request again.";
 }
+addEventListener("hashchange", () => { if (!$("desk").hidden) fromLink(); });
 function start() {
   $("lock").hidden = true; $("desk").hidden = false;
-  $("day").value = today(); showTimes(); showLeave(); board(); fromLink();
+  $("day").value = today(); showTimes(); board(); fromLink();
 }
 $("unlock").onclick = () => {
   if ($("pin").value !== CONFIG.pin) { $("pin").value = ""; $("pin").placeholder = "Wrong PIN, try again"; return; }
   try { localStorage.setItem("open", today()); } catch {}
   start();
 };
-addEventListener("hashchange", () => { if (!$("desk").hidden) fromLink(); });
 try { if (localStorage.getItem("open") === today()) start(); } catch {}
-addEventListener("storage", () => { showLeave(); slots(); board(); });
+addEventListener("storage", () => { slots(); board(); });
 $("clinic").textContent = CONFIG.clinic;
 $("doctor").textContent = "Reception board";
 </script>
