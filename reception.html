@@ -20,6 +20,7 @@
   <button id="unlock">Open board</button>
 </section>
 <div id="desk" hidden>
+  <p class="card" id="warn" hidden>This link opened inside another app. Tokens saved here will not match your board and slots can repeat. Open it in Chrome or Safari.</p>
   <div class="now">
     <div>Now serving<span class="big" id="serving">-</span></div>
     <div>Next token<span class="big" id="next">#1</span></div>
@@ -27,6 +28,7 @@
   <section id="request" class="card" hidden>
     <h2>New request</h2>
     <p><b id="dName"></b>, <span id="dPhone"></span></p><p class="hint" id="dReason"></p>
+    <p class="hint" id="have"></p>
     <label for="date">Visit date</label>
     <input id="date" type="date">
     <label>Pick a 15 minute slot</label>
@@ -82,8 +84,17 @@ function update(t, status) {
   board();
 }
 
+function cancelButton(t) {
+  const b = btn("Cancel token", "red", () => {
+    if (b.textContent === "Cancel token") { b.textContent = "Tap again to cancel"; return; }
+    update(t, "cancelled");
+    slots();
+    send(t.p, `Hello ${t.n},\nYour token #${t.no} on ${nice(t.date)} at ${time(t.slot)} is cancelled.\nBook again here:\n${patientLink()}`);
+  });
+  return b;
+}
 function board() {
-  const list = load().filter(t => t.date === $("day").value && t.n).sort((a,b) => a.slot - b.slot);
+  const list = load().filter(t => t.date === $("day").value && t.n && t.status !== "cancelled").sort((a,b) => a.slot - b.slot);
   const came = list.filter(t => t.status && t.status !== "booked");
   const latest = came.sort((x,y) => (x.at || 0) - (y.at || 0)).at(-1);
   $("serving").textContent = latest ? "#" + latest.no : "-";
@@ -98,7 +109,8 @@ function board() {
     card.append(top, steps);
     if (level === 2) {
       card.append(btn("Mark arrived","green",() => update(t,"arrived")),
-        btn("Send token message again","",() => send(t.p, confirmText(t))));
+        btn("Send token message again","",() => send(t.p, confirmText(t))),
+        cancelButton(t));
     } else {
       card.append(btn(level === 4 ? "Send thank you again" : "Send thank you and booking link", "", () => { send(t.p, thanksText(t)); update(t,"thanked"); }));
       if (level === 3) card.append(btn("Undo arrival","ghost",() => update(t,"booked")));
@@ -112,7 +124,7 @@ let req = null, chosen = null;
 function slots() {
   if (!req) return;
   const date = $("date").value;
-  const list = load().filter(t => t.date === date);
+  const list = load().filter(t => t.date === date && t.status !== "cancelled");
   const mine = list.find(t => t.id === req.id);
   const now = new Date();
   const earliest = date === today() ? now.getHours()*60 + now.getMinutes() + 15 : 0;
@@ -123,13 +135,16 @@ function slots() {
     for (let m = toMin(a); m + 15 <= toMin(b); m += 15) {
       const own = mine?.slot === m;
       const busy = !own && (date < today() || m < earliest || list.some(t => t.id !== req.id && Math.abs(t.slot - m) < 15));
-      const x = btn(time(m), chosen === m ? "on" : "", () => { chosen = m; slots(); });
+      const taken = list.find(t => t.id !== req.id && Math.abs(t.slot - m) < 15);
+      const x = btn(taken ? `${time(m)} #${taken.no}` : time(m), chosen === m ? "on" : "", () => { chosen = m; slots(); });
       x.disabled = busy;
       if (!busy) free.push(m);
       $("slots").append(x);
     }
   if (!free.includes(chosen)) chosen = null;
   $("notify").disabled = chosen === null;
+  $("have").textContent = mine ? `Already has token #${mine.no} at ${time(mine.slot)}. Pick another slot only to reschedule.` : "";
+  $("notify").textContent = mine ? "Update token and notify" : "Create token and notify";
 }
 function timeRow([a,b] = ["",""]) {
   const row = el("div","row"), from = el("input"), to = el("input");
@@ -155,12 +170,13 @@ $("notify").onclick = () => {
   const date = $("date").value, slot = chosen;
   if (!date || slot === null) return;
   const all = load();
-  if (all.some(t => t.date === date && t.id !== req.id && Math.abs(t.slot - slot) < 15)) { slots(); $("status").textContent = "That slot was just taken. Choose another."; return; }
+  if (all.some(t => t.date === date && t.status !== "cancelled" && t.id !== req.id && Math.abs(t.slot - slot) < 15)) { slots(); $("status").textContent = "That slot was just taken. Choose another."; return; }
   const i = all.findIndex(t => t.id === req.id && t.date === date);
-  const t = { ...req, date, slot, no: i >= 0 ? all[i].no : nextNo(all.filter(x => x.date === date)), status: all[i]?.status || "booked", at: all[i]?.at };
+  const t = { ...req, date, slot, no: i >= 0 ? all[i].no : nextNo(all.filter(x => x.date === date)), status: i >= 0 && all[i].status !== "cancelled" ? all[i].status : "booked", at: all[i]?.at };
   i >= 0 ? all[i] = t : all.push(t);
+  if (!save(all)) { $("status").textContent = "Token NOT created: this browser cannot save. Open the link in Chrome or Safari."; return; }
   send(t.p, confirmText(t));
-  if (save(all)) $("status").textContent = `Token #${t.no} created. Press Send in WhatsApp.`;
+  $("status").textContent = `Token #${t.no} saved. Press Send in WhatsApp.`;
   $("request").hidden = true;
   $("day").value = date;
   board();
@@ -185,6 +201,7 @@ function fromLink() {
 }
 addEventListener("hashchange", () => { if (!$("desk").hidden) fromLink(); });
 function start() {
+  $("warn").hidden = !/; wv\)|WhatsApp|FBAN|Instagram/.test(navigator.userAgent);
   $("lock").hidden = true; $("desk").hidden = false;
   $("day").value = today(); showTimes(); board(); fromLink();
 }
