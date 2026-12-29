@@ -47,7 +47,6 @@ $("book").onsubmit = e => {
   $("sent").textContent = "Now press Send in WhatsApp. The clinic will reply with your token.";
   location.href = waUrl(CONFIG.whatsapp, `New token request\nName: ${p.n}\nWhatsApp: ${p.p}\nReason: ${p.r}\n\nGenerate token:\n${new URL("reception.html", location.href).href}#r=${encode(p)}`);
 };
-
 $("clinic").textContent = CONFIG.clinic;
 $("doctor").textContent = CONFIG.doctor;
 </script>
